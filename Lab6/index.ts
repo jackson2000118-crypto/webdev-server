@@ -1,25 +1,33 @@
-import type { Express } from "express";
+import { Router, type Express } from "express";
 import mongoose from "mongoose";
 import * as dao from "./dao";
 
 export default function Lab6(app: Express) {
-  const base = "/api/lab6/todos";
+  const router = Router();
 
-  app.get("/api/lab6/status", async (_req, res) => {
+  router.get("/status", async (_req, res) => {
+    const { db, readyState } = mongoose.connection;
+    let connected = readyState === 1 && db !== undefined;
     try {
-      await mongoose.connection.db?.command({ ping: 1 });
-      const connected = mongoose.connection.readyState === 1;
-      res.status(connected ? 200 : 503).json({ connected });
+      if (connected) await db?.command({ ping: 1 });
     } catch {
-      res.status(503).json({ connected: false });
+      connected = false;
     }
+
+    res.status(connected ? 200 : 503).json({
+      connected,
+      mongo: connected,
+      ...(!process.env.DATABASE_CONNECTION_STRING?.trim() && {
+        note: "DATABASE_CONNECTION_STRING not set",
+      }),
+    });
   });
 
-  app.get(base, async (req, res) => {
+  router.get("/todos", async (req, res) => {
     res.json(await dao.findTodos(req.query.completed === "true"));
   });
 
-  app.get(`${base}/:id`, async (req, res) => {
+  router.get("/todos/:id", async (req, res) => {
     const todo = await dao.findTodoById(req.params.id);
     if (!todo) {
       res.sendStatus(404);
@@ -28,7 +36,7 @@ export default function Lab6(app: Express) {
     res.json(todo);
   });
 
-  app.post(base, async (req, res) => {
+  router.post("/todos", async (req, res) => {
     const title = req.body?.title;
     if (typeof title !== "string" || !title.trim()) {
       res.status(400).json({ message: "A title is required." });
@@ -37,7 +45,7 @@ export default function Lab6(app: Express) {
     res.status(201).json(await dao.createTodo(title));
   });
 
-  app.put(`${base}/:id`, async (req, res) => {
+  router.put("/todos/:id", async (req, res) => {
     const { title, completed } = req.body ?? {};
     if (
       (title === undefined && completed === undefined) ||
@@ -55,8 +63,10 @@ export default function Lab6(app: Express) {
     res.json(todo);
   });
 
-  app.delete(`${base}/:id`, async (req, res) => {
+  router.delete("/todos/:id", async (req, res) => {
     await dao.deleteTodo(req.params.id);
     res.sendStatus(200);
   });
+
+  app.use(["/lab6", "/api/lab6"], router);
 }
