@@ -1,25 +1,22 @@
 import type { Express, Request, Response } from "express";
-import type database from "../Database";
-import ModulesDao from "./dao";
+import { findCourseById } from "../Courses/dao";
+import * as dao from "./dao";
 
-export default function ModuleRoutes(app: Express, db: typeof database) {
-  const dao = ModulesDao(db);
+export default function ModuleRoutes(app: Express) {
 
-  const findModulesForCourse = (
+  const findModulesForCourse = async (
     req: Request<{ courseId: string }>,
     res: Response
   ) => {
-    res.json(dao.findModulesForCourse(req.params.courseId));
+    res.json(await dao.findModulesForCourse(req.params.courseId));
   };
 
-  const createModuleForCourse = (
+  const createModuleForCourse = async (
     req: Request<{ courseId: string }>,
     res: Response
   ) => {
     const { courseId } = req.params;
-    const course = db.courses.find(
-      (course) => course._id === courseId
-    );
+    const course = await findCourseById(courseId);
 
     if (!course) {
       res.status(404).json({ message: "Course not found." });
@@ -33,7 +30,7 @@ export default function ModuleRoutes(app: Express, db: typeof database) {
       return;
     }
 
-    const module = dao.createModule({
+    const module = await dao.createModule({
       name: name.trim(),
       course: courseId,
     });
@@ -41,15 +38,15 @@ export default function ModuleRoutes(app: Express, db: typeof database) {
     res.status(201).json(module);
   };
 
-  const deleteModule = (
+  const deleteModule = async (
     req: Request<{ moduleId: string }>,
     res: Response
   ) => {
-    dao.deleteModule(req.params.moduleId);
+    await dao.deleteModule(req.params.moduleId);
     res.sendStatus(200);
   };
 
-  const updateModule = (
+  const updateModule = async (
     req: Request<{ moduleId: string }>,
     res: Response
   ) => {
@@ -65,7 +62,7 @@ export default function ModuleRoutes(app: Express, db: typeof database) {
       return;
     }
 
-    const module = dao.updateModule(req.params.moduleId, {
+    const module = await dao.updateModule(req.params.moduleId, {
       name: name === undefined ? undefined : name.trim(),
       description,
     });

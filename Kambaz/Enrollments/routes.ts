@@ -1,6 +1,6 @@
 import type { Express, Request, Response } from "express";
-import type database from "../Database";
-import EnrollmentsDao from "./dao";
+import { findCourseById } from "../Courses/dao";
+import * as dao from "./dao";
 
 type EnrollmentParams = {
   uid: string;
@@ -8,12 +8,10 @@ type EnrollmentParams = {
 };
 
 export default function EnrollmentRoutes(
-  app: Express,
-  db: typeof database
+  app: Express
 ) {
-  const dao = EnrollmentsDao(db);
 
-  const enrollIntoCourse = (
+  const enrollIntoCourse = async (
     req: Request<EnrollmentParams>,
     res: Response
   ) => {
@@ -36,9 +34,7 @@ export default function EnrollmentRoutes(
 
     const courseId = req.params.cid;
 
-    const course = db.courses.find(
-      (course) => course._id === courseId
-    );
+    const course = await findCourseById(courseId);
 
     if (!course) {
       res.status(404).json({
@@ -47,7 +43,7 @@ export default function EnrollmentRoutes(
       return;
     }
 
-    const enrollment = dao.enrollUserInCourse(
+    const enrollment = await dao.enrollUserInCourse(
       userId,
       courseId
     );
@@ -55,7 +51,7 @@ export default function EnrollmentRoutes(
     res.json(enrollment);
   };
 
-  const unenrollFromCourse = (
+  const unenrollFromCourse = async (
     req: Request<EnrollmentParams>,
     res: Response
   ) => {
@@ -76,7 +72,7 @@ export default function EnrollmentRoutes(
       return;
     }
 
-    dao.unenrollUserFromCourse(
+    await dao.unenrollUserFromCourse(
       userId,
       req.params.cid
     );

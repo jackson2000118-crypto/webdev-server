@@ -1,5 +1,5 @@
 import type { Express, Request, Response } from "express";
-import type database from "../Database";
+import { findCourseById } from "../Courses/dao";
 import AssignmentsDao, { type AssignmentDetails } from "./dao";
 
 function readDetails(body: unknown): AssignmentDetails | null {
@@ -28,7 +28,7 @@ function readDetails(body: unknown): AssignmentDetails | null {
     "displayGradeAs",
     "submissionType",
     "assignTo",
-    "notes"
+    "notes",
   ];
 
   if (
@@ -47,7 +47,6 @@ function readDetails(body: unknown): AssignmentDetails | null {
     return null;
   }
 
-  // Only accept editable fields. The URL determines course and assignment ID.
   return {
     title: data.title.trim(),
     points: data.points,
@@ -60,25 +59,26 @@ function readDetails(body: unknown): AssignmentDetails | null {
     submissionType: (data.submissionType as string | undefined) ?? "Online",
     onlineEntryOptions: (data.onlineEntryOptions as string[] | undefined) ?? [],
     assignTo: (data.assignTo as string | undefined) ?? "Everyone",
-    notes: (data.notes as string | undefined) ?? ""
+    notes: (data.notes as string | undefined) ?? "",
   };
 }
 
-export default function AssignmentRoutes(app: Express, db: typeof database) {
-  const dao = AssignmentsDao(db);
+export default function AssignmentRoutes(app: Express) {
+  const dao = AssignmentsDao();
 
-  const findAssignmentsForCourse = (
+  const findAssignmentsForCourse = async (
     req: Request<{ courseId: string }>,
     res: Response
   ) => {
-    res.json(dao.findAssignmentsForCourse(req.params.courseId));
+    const assignments = await dao.findAssignmentsForCourse(req.params.courseId);
+    res.json(assignments);
   };
 
-  const findAssignmentById = (
+  const findAssignmentById = async (
     req: Request<{ assignmentId: string }>,
     res: Response
   ) => {
-    const assignment = dao.findAssignmentById(req.params.assignmentId);
+    const assignment = await dao.findAssignmentById(req.params.assignmentId);
 
     if (!assignment) {
       res.status(404).json({ message: "Assignment not found." });
@@ -88,13 +88,13 @@ export default function AssignmentRoutes(app: Express, db: typeof database) {
     res.json(assignment);
   };
 
-  const createAssignmentForCourse = (
+  const createAssignmentForCourse = async (
     req: Request<{ courseId: string }>,
     res: Response
   ) => {
     const { courseId } = req.params;
 
-    if (!db.courses.some((course) => course._id === courseId)) {
+    if (!(await findCourseById(courseId))) {
       res.status(404).json({ message: "Course not found." });
       return;
     }
@@ -106,10 +106,11 @@ export default function AssignmentRoutes(app: Express, db: typeof database) {
       return;
     }
 
-    res.status(201).json(dao.createAssignment(courseId, details));
+    const assignment = await dao.createAssignment(courseId, details);
+    res.status(201).json(assignment);
   };
 
-  const updateAssignment = (
+  const updateAssignment = async (
     req: Request<{ assignmentId: string }>,
     res: Response
   ) => {
@@ -120,7 +121,7 @@ export default function AssignmentRoutes(app: Express, db: typeof database) {
       return;
     }
 
-    const saved = dao.updateAssignment(req.params.assignmentId, details);
+    const saved = await dao.updateAssignment(req.params.assignmentId, details);
 
     if (!saved) {
       res.status(404).json({ message: "Assignment not found." });
@@ -130,11 +131,11 @@ export default function AssignmentRoutes(app: Express, db: typeof database) {
     res.json(saved);
   };
 
-  const deleteAssignment = (
+  const deleteAssignment = async (
     req: Request<{ assignmentId: string }>,
     res: Response
   ) => {
-    dao.deleteAssignment(req.params.assignmentId);
+    await dao.deleteAssignment(req.params.assignmentId);
     res.sendStatus(200);
   };
 

@@ -1,63 +1,67 @@
-import { v4 as uuidv4 } from "uuid";
-import type database from "../Database";
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import enrollmentModel from "../Enrollments/model";
+import model, { roles, type User } from "./model";
 
-type User = (typeof database.users)[number];
+type UserDetails = Partial<Omit<User, "_id">> & { password?: string };
 
-export default function UsersDao(db: typeof database) {
-  const findUserByCredentials = (
-    username: string,
-    password: string
-  ) => {
-    return db.users.find(
-      (user) =>
-        user.username === username &&
-        user.password === password
-    );
-  };
-
-  const findUserByUsername = (username: string) => {
-    return db.users.find(
-      (user) => user.username === username
-    );
-  };
-
-  const createUser = (user: Omit<User, "_id">) => {
-    const newUser = {
-      ...user,
-      _id: uuidv4(),
-    };
-
-    db.users = [...db.users, newUser];
-
-    return newUser;
-  };
-  const findUserById = (userId: string) => {
-  return db.users.find(
-    (user) => user._id === userId
-  );
+export const hashPassword = (password: string) => {
+  const salt = randomBytes(16).toString("hex");
+  return `scrypt:${salt}:${scryptSync(password, salt, 64).toString("hex")}`;
 };
 
-  const updateUser = (
-    userId: string,
-    updates: Partial<User>
-  ) => {
-    db.users = db.users.map((user) => {
-      if (user._id === userId) {
-        return {
-          ...user,
-          ...updates,
-          _id: userId,
-        };
-      }
+const withoutPassword = ({ password: _password, ...user }: User & { password?: string }) => user;
 
-      return user;
-    });
-  };
-  return {
-    findUserByCredentials,
-    findUserByUsername,
-    createUser,
-    findUserById,
-    updateUser,
-  };
+export async function findUserByCredentials(username: string, password: string) {
+  const user = await model.findOne({ username }).select("+password").lean();
+  if (!user) return null;
+
+  if (user.password.startsWith("scrypt:")) {
+    const [, salt, digest] = user.password.split(":");
+    const expected = Buffer.from(digest, "hex");
+    const derived = scryptSync(password, salt, 64);
+    return expected.length === derived.length && timingSafeEqual(expected, derived)
+      ? withoutPassword(user)
+      : null;
+  }
+
+  if (user.password !== password) return null;
+  await model.updateOne({ _id: user._id, password }, {
+    $set: { password: hashPassword(password) },
+  });
+  return withoutPassword(user);
+}
+
+export const findUserById = (id: string) => model.findById(id).lean();
+
+export async function findUsers(role?: string, name?: string) {
+  const selectedRole = roles.find((candidate) => candidate === role);
+  if (role && !selectedRole) return [];
+
+  const literalName = name?.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = literalName ? new RegExp(literalName, "i") : undefined;
+  return model.find({
+    ...(selectedRole ? { role: selectedRole } : {}),
+    ...(pattern ? { $or: [{ firstName: pattern }, { lastName: pattern }] } : {}),
+  }).lean();
+}
+
+export async function createUser(details: UserDetails & { username: string; password: string }) {
+  const user = await model.create({
+    ...details,
+    _id: randomUUID(),
+    password: hashPassword(details.password),
+  });
+  return withoutPassword(user.toObject());
+}
+
+export const updateUser = (id: string, details: UserDetails) => {
+  const { password, ...updates } = details;
+  return model.findByIdAndUpdate(id, {
+    $set: { ...updates, ...(password ? { password: hashPassword(password) } : {}) },
+  }, { new: true, runValidators: true }).lean();
+};
+
+export async function deleteUser(id: string) {
+  await model.deleteOne({ _id: id });
+  await enrollmentModel.deleteMany({ user: id });
 }

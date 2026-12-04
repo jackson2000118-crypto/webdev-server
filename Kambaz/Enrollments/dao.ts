@@ -1,47 +1,27 @@
-import { v4 as uuidv4 } from "uuid";
-import type database from "../Database";
+import { randomUUID } from "node:crypto";
+import model from "./model";
+import type courseModel from "../Courses/model";
+import type { User } from "../Users/model";
 
-export default function EnrollmentsDao(db: typeof database) {
-  function enrollUserInCourse(
-    userId: string,
-    courseId: string
-  ) {
-    const existingEnrollment = db.enrollments.find(
-      (enrollment) =>
-        enrollment.user === userId &&
-        enrollment.course === courseId
-    );
+export const enrollUserInCourse = (user: string, course: string) =>
+  model.findOneAndUpdate(
+    { user, course },
+    { $setOnInsert: { _id: randomUUID() } },
+    { new: true, upsert: true },
+  ).lean();
 
-    if (existingEnrollment) {
-      return existingEnrollment;
-    }
+export const unenrollUserFromCourse = (user: string, course: string) =>
+  model.deleteOne({ user, course });
 
-    const newEnrollment = {
-      _id: uuidv4(),
-      user: userId,
-      course: courseId,
-    };
+export async function findCoursesForUser(user: string) {
+  type Course = ReturnType<InstanceType<typeof courseModel>["toObject"]>;
+  const enrollments = await model.find({ user })
+    .populate<{ course: Course | null }>("course").lean();
+  return enrollments.flatMap(({ course }) => course ? [course] : []);
+}
 
-    db.enrollments.push(newEnrollment);
-
-    return newEnrollment;
-  }
-
-  function unenrollUserFromCourse(
-    userId: string,
-    courseId: string
-  ) {
-    db.enrollments = db.enrollments.filter(
-      (enrollment) =>
-        !(
-          enrollment.user === userId &&
-          enrollment.course === courseId
-        )
-    );
-  }
-
-  return {
-    enrollUserInCourse,
-    unenrollUserFromCourse,
-  };
+export async function findUsersForCourse(course: string) {
+  const enrollments = await model.find({ course })
+    .populate<{ user: User | null }>("user").lean();
+  return enrollments.flatMap(({ user }) => user ? [user] : []);
 }

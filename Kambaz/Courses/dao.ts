@@ -1,60 +1,29 @@
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "node:crypto";
+import model from "./model";
+import enrollments from "../Enrollments/model";
+import modules from "../Modules/model";
 import type database from "../Database";
 
 type Course = (typeof database.courses)[number];
 
-export default function CoursesDao(db: typeof database) {
-  function findAllCourses() {
-    return db.courses;
-  }
+export const findAllCourses = () => model.find().lean();
+export const findCourseById = (id: string) => model.findById(id).lean();
+export const createCourse = (course: Omit<Course, "_id">) =>
+  model.create({ ...course, _id: randomUUID() });
 
-  function findCoursesForEnrolledUser(userId: string) {
-    return db.courses.filter((course) =>
-      db.enrollments.some(
-        (enrollment) =>
-          enrollment.user === userId &&
-          enrollment.course === course._id
-      )
-    );
-  }
+export const updateCourse = (courseId: string, course: Partial<Course>) => {
+  const updates = { ...course };
+  delete updates._id;
+  return model.findByIdAndUpdate(courseId, { $set: updates }, {
+    new: true,
+    runValidators: true,
+  }).lean();
+};
 
-  function createCourse(course: Omit<Course, "_id">) {
-    const newCourse = {
-      ...course,
-      _id: uuidv4(),
-    };
-
-    db.courses = [...db.courses, newCourse];
-    return newCourse;
-  }
-
-  function deleteCourse(courseId: string) {
-    db.courses = db.courses.filter(
-      (course) => course._id !== courseId
-    );
-    db.enrollments = db.enrollments.filter(
-      (enrollment) => enrollment.course !== courseId
-    );
-  }
-
-  function updateCourse(courseId: string, updates: Partial<Course>) {
-    const course = db.courses.find(
-      (course) => course._id === courseId
-    );
-
-    if (!course) {
-      return null;
-    }
-
-    Object.assign(course, updates, { _id: courseId });
-    return course;
-  }
-
-  return {
-    findAllCourses,
-    findCoursesForEnrolledUser,
-    createCourse,
-    deleteCourse,
-    updateCourse,
-  };
+export async function deleteCourse(courseId: string) {
+  await model.deleteOne({ _id: courseId });
+  await Promise.all([
+    enrollments.deleteMany({ course: courseId }),
+    modules.deleteMany({ course: courseId }),
+  ]);
 }

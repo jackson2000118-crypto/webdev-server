@@ -1,63 +1,14 @@
-import { v4 as uuidv4 } from "uuid";
-import type database from "../Database";
+import { randomUUID } from "node:crypto";
+import model from "./model";
 
-type CourseModule = (typeof database.modules)[number];
-
-export default function ModulesDao(db: typeof database) {
-  function findModulesForCourse(courseId: string) {
-    return db.modules.filter(
-      (module) => module.course === courseId
-    );
-  }
-
-  function createModule(
-    module: Pick<CourseModule, "name" | "course">
-  ) {
-    const newModule: CourseModule = {
-      _id: uuidv4(),
-      name: module.name,
-      description: "",
-      course: module.course,
-      lessons: [],
-    };
-
-    db.modules = [...db.modules, newModule];
-    return newModule;
-  }
-
-  function deleteModule(moduleId: string) {
-    db.modules = db.modules.filter(
-      (module) => module._id !== moduleId
-    );
-  }
-
-  function updateModule(
-    moduleId: string,
-    updates: Partial<Pick<CourseModule, "name" | "description">>
-  ) {
-    const module = db.modules.find(
-      (module) => module._id === moduleId
-    );
-
-    if (!module) {
-      return null;
-    }
-
-    if (updates.name !== undefined) {
-      module.name = updates.name;
-    }
-
-    if (updates.description !== undefined) {
-      module.description = updates.description;
-    }
-
-    return module;
-  }
-
-  return {
-    findModulesForCourse,
-    createModule,
-    deleteModule,
-    updateModule,
-  };
-}
+export const findModulesForCourse = (course: string) => model.find({ course }).lean();
+export const createModule = (module: { name: string; course: string }) =>
+  model.create({ ...module, _id: randomUUID() });
+export const deleteModule = (id: string) => model.deleteOne({ _id: id });
+export const updateModule = (
+  id: string,
+  updates: { name?: string; description?: string },
+) => model.findByIdAndUpdate(id, { $set: updates }, {
+  new: true,
+  runValidators: true,
+}).lean();

@@ -1,5 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
 import type database from "../Database";
+import model from "./model";
+import { randomUUID } from "node:crypto";
 
 export type Assignment = (typeof database.assignments)[number] & {
   availableUntil?: string;
@@ -13,49 +15,43 @@ export type Assignment = (typeof database.assignments)[number] & {
 
 export type AssignmentDetails = Omit<Assignment, "_id" | "course">;
 
-export default function AssignmentsDao(db: typeof database) {
-  function findAssignmentsForCourse(courseId: string): Assignment[] {
-    return db.assignments.filter(
-      (assignment) => assignment.course === courseId
-    );
+// On Your Own (§6.4.4): Create Assignments/schema.ts and model.ts.
+// Use the Modules collection as a guide. Keep the string _id and course fields.
+// Replace the array operations below with Mongoose find/create/update/delete
+// calls, including findAssignmentById for the existing Assignment Editor.
+export default function AssignmentsDao() {
+  async function findAssignmentsForCourse(courseId: string) {
+    return model.find({ course: courseId }).lean();
   }
 
-  function findAssignmentById(assignmentId: string): Assignment | undefined {
-    return db.assignments.find((assignment) => assignment._id === assignmentId);
+  async function findAssignmentById(assignmentId: string) {
+    return model.findById(assignmentId).lean();
   }
 
-  function createAssignment(
+  async function createAssignment(
     courseId: string,
     details: AssignmentDetails
-  ): Assignment {
-    const created = {
+  ) {
+    return model.create({
       ...details,
       _id: uuidv4(),
-      course: courseId
-    };
-
-    db.assignments = [...db.assignments, created];
-    return created;
+      course: courseId,
+    });
   }
 
-  function updateAssignment(
+  async function updateAssignment(
     assignmentId: string,
     details: AssignmentDetails
-  ): Assignment | null {
-    const assignment = findAssignmentById(assignmentId);
-
-    if (!assignment) {
-      return null;
-    }
-
-    Object.assign(assignment, details);
-    return assignment;
+  ) {
+    return model.findByIdAndUpdate(
+      assignmentId,
+      { $set: details },
+      { new: true, runValidators: true }
+    ).lean();
   }
 
-  function deleteAssignment(assignmentId: string) {
-    db.assignments = db.assignments.filter(
-      (assignment) => assignment._id !== assignmentId
-    );
+  async function deleteAssignment(assignmentId: string) {
+    await model.deleteOne({ _id: assignmentId });
   }
 
   return {
@@ -63,6 +59,6 @@ export default function AssignmentsDao(db: typeof database) {
     findAssignmentById,
     createAssignment,
     updateAssignment,
-    deleteAssignment
+    deleteAssignment,
   };
 }
