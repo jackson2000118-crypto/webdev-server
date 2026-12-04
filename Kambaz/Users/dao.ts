@@ -1,8 +1,15 @@
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import sampleUsers from "../Database/users.json";
 import enrollmentModel from "../Enrollments/model";
 import model, { roles, type User } from "./model";
 
 type UserDetails = Partial<Omit<User, "_id">> & { password?: string };
+type Viewer = Pick<User, "_id" | "role"> | null;
+
+const sampleProfiles = sampleUsers.map(({ _id, username, firstName, lastName }) => ({
+  _id, username, firstName, lastName,
+}));
+const directoryFields = "_id username firstName lastName role";
 
 export const hashPassword = (password: string) => {
   const salt = randomBytes(16).toString("hex");
@@ -32,17 +39,24 @@ export async function findUserByCredentials(username: string, password: string) 
 }
 
 export const findUserById = (id: string) => model.findById(id).lean();
+export const findSampleProfile = (id: string) =>
+  model.findOne({ _id: id, $or: sampleProfiles }).select(directoryFields).lean();
 
-export async function findUsers(role?: string, name?: string) {
+export async function findUsers(viewer: Viewer, role?: string, name?: string) {
   const selectedRole = roles.find((candidate) => candidate === role);
   if (role && !selectedRole) return [];
 
   const literalName = name?.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const pattern = literalName ? new RegExp(literalName, "i") : undefined;
-  return model.find({
+  const filter = {
     ...(selectedRole ? { role: selectedRole } : {}),
     ...(pattern ? { $or: [{ firstName: pattern }, { lastName: pattern }] } : {}),
-  }).lean();
+  };
+  if (viewer?.role === "ADMIN") return model.find(filter).lean();
+
+  const visibleProfiles = viewer ? [...sampleProfiles, { _id: viewer._id }] : sampleProfiles;
+  return model.find({ $and: [filter, { $or: visibleProfiles }] })
+    .select(directoryFields).lean();
 }
 
 export async function createUser(details: UserDetails & { username: string; password: string }) {

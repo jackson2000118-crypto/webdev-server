@@ -7,6 +7,15 @@ export default function CourseRoutes(app: Express) {
     res.json(await courses.findAllCourses());
   });
 
+  app.post("/api/courses", async (req, res) => {
+    if (typeof req.body?.name !== "string" || !req.body.name.trim()) {
+      res.status(400).json({ message: "A course name is required." });
+      return;
+    }
+    const course = await courses.createCourse({ ...req.body, name: req.body.name.trim() });
+    res.status(201).json(course);
+  });
+
   app.get("/api/users/:userId/courses", async (req, res) => {
     const { userId } = req.params;
     const id = userId === "current" ? req.session.currentUser?._id : userId;

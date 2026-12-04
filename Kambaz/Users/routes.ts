@@ -1,4 +1,4 @@
-import type { Express, Request, RequestHandler } from "express";
+import type { Express, Request, RequestHandler, Response } from "express";
 import "express-session";
 import * as dao from "./dao";
 import { roles, type Role, type User } from "./model";
@@ -8,19 +8,6 @@ declare module "express-session" {
     currentUser?: User;
   }
 }
-
-const requireAdmin: RequestHandler = async (req, res, next) => {
-  const id = req.session.currentUser?._id;
-  if (!id) {
-    res.sendStatus(401);
-    return;
-  }
-  if ((await dao.findUserById(id))?.role !== "ADMIN") {
-    res.sendStatus(403);
-    return;
-  }
-  next();
-};
 
 function userDetails(body: Record<string, unknown> | undefined) {
   const details: Partial<Omit<User, "_id">> & { password?: string } = {};
@@ -42,6 +29,18 @@ async function startSession(req: Request, user: User) {
   req.session.currentUser = user;
 }
 
+function currentUser(req: Request) {
+  const id = req.session.currentUser?._id;
+  return id ? dao.findUserById(id) : null;
+}
+
+async function endSession(req: Request, res: Response) {
+  await new Promise<void>((resolve, reject) => {
+    req.session.destroy((error) => error ? reject(error) : resolve());
+  });
+  res.clearCookie("connect.sid");
+}
+
 export default function UserRoutes(app: Express) {
   app.post("/api/users/signin", async (req, res) => {
     const { username, password } = userDetails(req.body);
@@ -54,7 +53,12 @@ export default function UserRoutes(app: Express) {
     res.json(user);
   });
 
-  const register = (admin: boolean): RequestHandler => async (req, res) => {
+  const register = (usersEndpoint: boolean): RequestHandler => async (req, res) => {
+    const admin = usersEndpoint && Boolean(req.session.currentUser);
+    if (admin && (await currentUser(req))?.role !== "ADMIN") {
+      res.sendStatus(403);
+      return;
+    }
     const details = userDetails(req.body);
     const { username, password } = details;
     if (!username || !password) {
@@ -65,15 +69,14 @@ export default function UserRoutes(app: Express) {
       ...details, username, password, role: admin ? details.role : "STUDENT",
     });
     if (!admin) await startSession(req, user);
-    res.status(admin ? 201 : 200).json(user);
+    res.status(usersEndpoint ? 201 : 200).json(user);
   };
 
   app.post("/api/users/signup", register(false));
-  app.post("/api/users", requireAdmin, register(true));
+  app.post("/api/users", register(true));
 
   app.get("/api/users/profile", async (req, res) => {
-    const id = req.session.currentUser?._id;
-    const user = id ? await dao.findUserById(id) : null;
+    const user = await currentUser(req);
     if (!user) {
       res.sendStatus(401);
       return;
@@ -81,16 +84,20 @@ export default function UserRoutes(app: Express) {
     res.json(user);
   });
 
-  app.get("/api/users", requireAdmin, async (req, res) => {
+  app.get("/api/users", async (req, res) => {
     const { role, name } = req.query;
     res.json(await dao.findUsers(
+      await currentUser(req),
       typeof role === "string" ? role : undefined,
       typeof name === "string" ? name.trim() : undefined,
     ));
   });
 
-  app.get<{ userId: string }>("/api/users/:userId", requireAdmin, async (req, res) => {
-    const user = await dao.findUserById(req.params.userId);
+  app.get<{ userId: string }>("/api/users/:userId", async (req, res) => {
+    const { userId } = req.params;
+    const viewer = await currentUser(req);
+    const user = viewer?.role === "ADMIN" ? await dao.findUserById(userId)
+      : viewer?._id === userId ? viewer : await dao.findSampleProfile(userId);
     if (!user) {
       res.sendStatus(404);
       return;
@@ -101,17 +108,17 @@ export default function UserRoutes(app: Express) {
   app.put("/api/users/:userId", async (req, res) => {
     const { userId } = req.params;
     const currentId = req.session.currentUser?._id;
-    const currentUser = currentId ? await dao.findUserById(currentId) : null;
-    if (!currentUser) {
+    const viewer = await currentUser(req);
+    if (!viewer) {
       res.sendStatus(401);
       return;
     }
-    if (currentId !== userId && currentUser.role !== "ADMIN") {
+    if (currentId !== userId && viewer.role !== "ADMIN") {
       res.sendStatus(403);
       return;
     }
     const details = userDetails(req.body);
-    if (currentUser.role !== "ADMIN" && details.role === "ADMIN") {
+    if (viewer.role !== "ADMIN" && details.role === "ADMIN") {
       res.sendStatus(403);
       return;
     }
@@ -124,23 +131,28 @@ export default function UserRoutes(app: Express) {
     res.json(updated);
   });
 
-  app.delete<{ userId: string }>("/api/users/:userId", requireAdmin, async (req, res) => {
-    if (req.params.userId === req.session.currentUser?._id) {
+  app.delete<{ userId: string }>("/api/users/:userId", async (req, res) => {
+    const viewer = await currentUser(req);
+    if (!viewer) {
+      res.sendStatus(401);
+      return;
+    }
+    const deletingOwnAccount = viewer._id === req.params.userId;
+    if (viewer.role !== "ADMIN" && !deletingOwnAccount) {
+      res.sendStatus(403);
+      return;
+    }
+    if (viewer.role === "ADMIN" && deletingOwnAccount) {
       res.status(400).json({ message: "You cannot delete your own account." });
       return;
     }
     await dao.deleteUser(req.params.userId);
+    if (deletingOwnAccount) await endSession(req, res);
     res.sendStatus(200);
   });
 
-  app.post("/api/users/signout", (req, res, next) => {
-    req.session.destroy((error) => {
-      if (error) {
-        next(error);
-        return;
-      }
-      res.clearCookie("connect.sid");
-      res.sendStatus(200);
-    });
+  app.post("/api/users/signout", async (req, res) => {
+    await endSession(req, res);
+    res.sendStatus(200);
   });
 }
